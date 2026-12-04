@@ -7,9 +7,12 @@
 package layers
 
 import (
+	"bytes"
 	"container/list"
 	"errors"
 	"fmt"
+
+	"github.com/gopacket/gopacket"
 )
 
 // A DNP3Assembler joins the transport segments of application fragments
@@ -200,6 +203,48 @@ func (a *DNP3Assembler) Add(d *DNP3) (*DNP3Fragment, error) {
 		f.Err = err
 	}
 	return f, nil
+}
+
+// AddPayload scans one connection's transport payload into link frames
+// with ScanDNP3 and passes them to Add.
+//
+// It returns frames in order, completed fragments, and an incomplete
+// frame in rest. Prepend rest to the next contiguous payload; discard it
+// at datagram boundaries or capture gaps. Connections may share an
+// assembler but need separate rest slices. Invalid starts and bad header
+// CRCs are skipped regardless of CRC policy.
+//
+// err joins Add's errors without stopping the scan. Application decode
+// errors remain in DNP3Fragment.Err; starting frames retain partial
+// decodes in Application even when no fragment completes.
+//
+// Frames own their bytes. rest borrows payload and has no spare capacity;
+// use or copy it before reusing payload.
+func (a *DNP3Assembler) AddPayload(payload []byte) (frames []*DNP3, fragments []*DNP3Fragment, rest []byte, err error) {
+	var errs []error
+	for {
+		// Short of EOF, ScanDNP3 asks for more data rather than fail.
+		n, token, _ := ScanDNP3(payload, false)
+		payload = payload[n:]
+		if token == nil {
+			break
+		}
+
+		// A token is a whole frame: only its application data can fail
+		// to decode, and that is reported with its fragment.
+		d := &DNP3{}
+		_ = d.DecodeFromBytes(bytes.Clone(token), gopacket.NilDecodeFeedback)
+		frames = append(frames, d)
+
+		f, err := a.Add(d)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		if f != nil {
+			fragments = append(fragments, f)
+		}
+	}
+	return frames, fragments, payload[:len(payload):len(payload)], errors.Join(errs...)
 }
 
 // stream returns the state of key, most recently used first, dropping
