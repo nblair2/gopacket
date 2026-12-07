@@ -1095,6 +1095,17 @@ func dnp3Uint(b []byte, width int) uint32 {
 // the fragment is kept in Unparsed.
 var errDNP3Stop = errors.New("dnp3: stop object parsing")
 
+// DecodeDNP3Application decodes a complete transport fragment starting
+// with its application header, without link/transport headers or CRCs.
+// It returns a fresh application, including partial results on error.
+// Object Data and Unparsed borrow data; unknown object layouts are kept
+// in Unparsed without error. It does not assemble application messages.
+func DecodeDNP3Application(data []byte) (*DNP3Application, error) {
+	a := &DNP3Application{}
+	err := a.decode(data, dnp3LastSegment)
+	return a, err
+}
+
 // decode reads the application header, the IIN of a response, then every
 // object header it can size.
 func (a *DNP3Application) decode(frag []byte, end dnp3SegmentEnd) error {
